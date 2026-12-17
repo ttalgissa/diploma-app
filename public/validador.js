@@ -1,5 +1,3 @@
- 
- 
 (function (root) {
   const CAUSAS = {
     vazio:
@@ -15,6 +13,9 @@
     textoNulo: 'Veio o texto "null"/"undefined" em vez de vazio. Provavelmente concatenação de campo NULL na consulta.',
     obrigatorio: 'Campo marcado como obrigatório em regras.js e não veio preenchido.',
     ausente: 'Campo obrigatório (regras.js) não existe no JSON gerado. Confira se a consulta o inclui.',
+    semNota:
+      'A nota desta disciplina não foi encontrada no RM (a consulta gravou "NOTA NAO ENCONTRADA"). Confira o lançamento da nota no histórico do aluno (disciplina concluída/equivalência).',
+    textoAusencia: 'A consulta gravou um texto de "não encontrado" no lugar do valor. Confira o cadastro no RM.',
   };
 
   const CAUSAS_API = [
@@ -61,25 +62,43 @@
  
   const normalizar = (caminho) => caminho.replace(/^\$\.?/, '').replace(/\[\d+\]/g, '[]');
 
+  // Padrões de regras.js: "*" = um nível qualquer; "**" = qualquer caminho (vários níveis).
   function casaPadrao(padrao, caminhoNorm) {
     const p = padrao.replace(/^\$\.?/, '');
-    const re = new RegExp('^' + p.replace(/[.+?^${}()|\\]/g, '\\$&').replace(/\[\]/g, '\\[\\]').replace(/\*/g, '[^.\\[\\]]*') + '$', 'i');
-    return re.test(caminhoNorm);
+    const fonte = p
+      .split('**')
+      .map((parte) => parte.replace(/[.+?^${}()|\\]/g, '\\$&').replace(/\[\]/g, '\\[\\]').replace(/\*/g, '[^.\\[\\]]*'))
+      .join('.*');
+    return new RegExp('^' + fonte + '$', 'i').test(caminhoNorm);
   }
 
+  const lista = (nome) => (root.REGRAS && Array.isArray(root.REGRAS[nome]) ? root.REGRAS[nome] : []);
+
+  // Campo-chave = casa com "obrigatorios" e não casa com "ignorar" (regras.js).
   const ehObrigatorio = (caminho) => {
     const n = normalizar(caminho);
-    return getRegras().some((p) => casaPadrao(p, n));
+    return getRegras().some((p) => casaPadrao(p, n)) && !lista('ignorar').some((p) => casaPadrao(p, n));
   };
+
+  // Textos que a consulta grava no lugar de um valor que não existe (ex.: "NOTA NAO ENCONTRADA").
+  const semAcento = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+  const ehTextoDeAusencia = (v) => typeof v === 'string' && lista('textosVazios').some((t) => semAcento(t) === semAcento(v));
 
   function validarFolha(no) {
     const k = String(no.chave).toLowerCase();
     const v = no.valor;
     const obrig = ehObrigatorio(no.caminho);
 
+    if (obrig && ehTextoDeAusencia(v)) {
+      problema(no, 'erro', k === 'nota' ? 'Disciplina sem nota' : `Valor não encontrado: "${v.trim()}"`, k === 'nota' ? CAUSAS.semNota : CAUSAS.textoAusencia);
+      return;
+    }
     if (ehVazio(v)) {
-      const txt = typeof v === 'string' && v.trim() !== '' ? CAUSAS.textoNulo : obrig ? CAUSAS.obrigatorio : CAUSAS.vazio;
-      problema(no, obrig ? 'erro' : 'aviso', obrig ? 'Campo obrigatório vazio' : 'Campo vazio', txt);
+      // Vazio/nulo só é apontado nos campos-chave listados em regras.js.
+      if (obrig) {
+        const txt = typeof v === 'string' && v.trim() !== '' ? CAUSAS.textoNulo : CAUSAS.obrigatorio;
+        problema(no, 'erro', 'Campo obrigatório vazio', txt);
+      }
       return;
     }
     if (typeof v === 'string') {
@@ -96,15 +115,12 @@
     if (Array.isArray(valor)) {
       no.tipo = 'lista';
       valor.forEach((v, i) => no.filhos.push(construir(v, String(i), `${caminho}[${i}]`)));
-      if (!valor.length) {
-        const o = ehObrigatorio(caminho);
-        problema(no, o ? 'erro' : 'aviso', 'Lista vazia', o ? CAUSAS.obrigatorio : CAUSAS.listaVazia);
-      }
+      if (!valor.length && ehObrigatorio(caminho)) problema(no, 'erro', 'Lista vazia', CAUSAS.listaVazia);
     } else if (valor && typeof valor === 'object') {
       no.tipo = 'objeto';
       const chaves = Object.keys(valor);
       chaves.forEach((c) => no.filhos.push(construir(valor[c], c, `${caminho}.${c}`)));
-      if (!chaves.length) problema(no, 'aviso', 'Bloco sem campos', CAUSAS.objetoVazio);
+      if (!chaves.length && ehObrigatorio(caminho)) problema(no, 'erro', 'Bloco sem campos', CAUSAS.objetoVazio);
     } else {
       validarFolha(no);
     }
@@ -138,6 +154,7 @@
     const faltando = [];
     for (const p of getRegras()) {
       if (/[*]|\[\]/.test(p)) continue; // só verifica caminhos exatos
+      if (lista('ignorar').some((i) => casaPadrao(i, p.replace(/^\$\.?/, '')))) continue;
       const partes = p.replace(/^\$\.?/, '').split('.');
       let no = raiz;
       for (const parte of partes) {
