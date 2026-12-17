@@ -12,6 +12,7 @@
     espacos: 'Há espaços sobrando no início/fim. Use TRIM() na consulta.',
     textoNulo: 'Veio o texto "null"/"undefined" em vez de vazio. Provavelmente concatenação de campo NULL na consulta.',
     obrigatorio: 'Campo marcado como obrigatório em regras.js e não veio preenchido.',
+    opcionalVazio: 'Campo que nem sempre existe (lista "avisos" do regras.js). Confira se este aluno/curso deveria ter o dado.',
     ausente: 'Campo obrigatório (regras.js) não existe no JSON gerado. Confira se a consulta o inclui.',
     semNota:
       'A nota desta disciplina não foi encontrada no RM (a consulta gravou "NOTA NAO ENCONTRADA"). Confira o lançamento da nota no histórico do aluno (disciplina concluída/equivalência).',
@@ -74,11 +75,17 @@
 
   const lista = (nome) => (root.REGRAS && Array.isArray(root.REGRAS[nome]) ? root.REGRAS[nome] : []);
 
-  // Campo-chave = casa com "obrigatorios" e não casa com "ignorar" (regras.js).
-  const ehObrigatorio = (caminho) => {
+  // Nível quando o campo vem vazio (regras.js):
+  //   "ignorar" -> nada | "avisos" -> 'aviso' | "obrigatorios" -> 'erro' | fora das listas -> nada
+  const casaLista = (nome, n) => lista(nome).some((p) => casaPadrao(p, n));
+  const nivelVazio = (caminho) => {
     const n = normalizar(caminho);
-    return getRegras().some((p) => casaPadrao(p, n)) && !lista('ignorar').some((p) => casaPadrao(p, n));
+    if (casaLista('ignorar', n)) return null;
+    if (casaLista('avisos', n)) return 'aviso';
+    if (getRegras().some((p) => casaPadrao(p, n))) return 'erro';
+    return null;
   };
+  const ehObrigatorio = (caminho) => nivelVazio(caminho) === 'erro';
 
   // Textos que a consulta grava no lugar de um valor que não existe (ex.: "NOTA NAO ENCONTRADA").
   const semAcento = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
@@ -87,17 +94,19 @@
   function validarFolha(no) {
     const k = String(no.chave).toLowerCase();
     const v = no.valor;
-    const obrig = ehObrigatorio(no.caminho);
+    const nivel = nivelVazio(no.caminho);
 
-    if (obrig && ehTextoDeAusencia(v)) {
-      problema(no, 'erro', k === 'nota' ? 'Disciplina sem nota' : `Valor não encontrado: "${v.trim()}"`, k === 'nota' ? CAUSAS.semNota : CAUSAS.textoAusencia);
+    if (nivel && ehTextoDeAusencia(v)) {
+      problema(no, nivel, k === 'nota' ? 'Disciplina sem nota' : `Valor não encontrado: "${v.trim()}"`, k === 'nota' ? CAUSAS.semNota : CAUSAS.textoAusencia);
       return;
     }
     if (ehVazio(v)) {
       // Vazio/nulo só é apontado nos campos-chave listados em regras.js.
-      if (obrig) {
+      if (nivel === 'erro') {
         const txt = typeof v === 'string' && v.trim() !== '' ? CAUSAS.textoNulo : CAUSAS.obrigatorio;
         problema(no, 'erro', 'Campo obrigatório vazio', txt);
+      } else if (nivel === 'aviso') {
+        problema(no, 'aviso', 'Campo vazio', CAUSAS.opcionalVazio);
       }
       return;
     }
@@ -115,12 +124,14 @@
     if (Array.isArray(valor)) {
       no.tipo = 'lista';
       valor.forEach((v, i) => no.filhos.push(construir(v, String(i), `${caminho}[${i}]`)));
-      if (!valor.length && ehObrigatorio(caminho)) problema(no, 'erro', 'Lista vazia', CAUSAS.listaVazia);
+      const nv = !valor.length && nivelVazio(caminho);
+      if (nv) problema(no, nv, 'Lista vazia', CAUSAS.listaVazia);
     } else if (valor && typeof valor === 'object') {
       no.tipo = 'objeto';
       const chaves = Object.keys(valor);
       chaves.forEach((c) => no.filhos.push(construir(valor[c], c, `${caminho}.${c}`)));
-      if (!chaves.length && ehObrigatorio(caminho)) problema(no, 'erro', 'Bloco sem campos', CAUSAS.objetoVazio);
+      const nv = !chaves.length && nivelVazio(caminho);
+      if (nv) problema(no, nv, 'Bloco sem campos', CAUSAS.objetoVazio);
     } else {
       validarFolha(no);
     }
