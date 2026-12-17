@@ -69,6 +69,7 @@ window.REGRAS = {
   avisos: [
     'diplomas[].*RENOVACAO_RECONHECIMENTO', // NUM_, TIPO_ e DATA_RENOVACAO_RECONHECIMENTO
     '**.RenovacaoReconhecimento.*',
+    '**.AtividadeComplementar.Descricao',
   ],
 
   // Nunca validados, mesmo que caiam num padrão acima.
