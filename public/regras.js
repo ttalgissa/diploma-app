@@ -1,6 +1,6 @@
 // Campos-chave do JSON do diploma.
-// Só os campos de "obrigatorios" são validados quando vêm nulos/vazios (vira ERRO).
-// Os demais podem vir vazios sem gerar aviso.
+// Campo vazio/nulo: "obrigatorios" = ERRO, "avisos" = AVISO, "ignorar" = nada.
+// Campos fora dessas listas podem vir vazios sem gerar nada.
 //
 // Como escrever um caminho (maiúsculas/minúsculas tanto faz):
 //   "diplomas[].NOMEDIPLOMADO"  -> campo dentro de cada item da lista "diplomas"
@@ -40,8 +40,8 @@ window.REGRAS = {
     // ---------- Dados do curso (nome, e-MEC, grau, título, modalidade, autorização, reconhecimento, renovação) ----------
     'diplomas[].*DADOSCURSO',
     'diplomas[].*AUTORIZACAO',
-    'diplomas[].*RECONHECIMENTO', // reconhecimento e renovação de reconhecimento
-    '**.DadosCurso.**', // inclui RenovacaoReconhecimento e CargaHorariaExigidaAtividadeComplementar
+    'diplomas[].*RECONHECIMENTO', // reconhecimento (a renovação está em "avisos")
+    '**.DadosCurso.**', // inclui CargaHorariaExigidaAtividadeComplementar
 
     // ---------- Datas de ingresso, conclusão, colação e expedição ----------
     'diplomas[].DATACONCLUSAOCURSO',
@@ -63,6 +63,12 @@ window.REGRAS = {
 
     // ---------- Atividade complementar ----------
     '**.AtividadeComplementar.**',
+  ],
+
+  // Só AVISO quando vierem vazios (nem sempre existem). Têm prioridade sobre "obrigatorios".
+  avisos: [
+    'diplomas[].*RENOVACAO_RECONHECIMENTO', // NUM_, TIPO_ e DATA_RENOVACAO_RECONHECIMENTO
+    '**.RenovacaoReconhecimento.*',
   ],
 
   // Nunca validados, mesmo que caiam num padrão acima.
